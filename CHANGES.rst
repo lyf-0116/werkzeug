@@ -3,6 +3,13 @@
 Version 3.2.0
 -------------
 
+-   ``max_content_length`` is enforced when reading a streaming (chunked)
+    request body to the end, such as for ``get_data`` and
+    ``application/x-www-form-urlencoded`` data. Previously, the data was
+    silently truncated at the limit. Reaching the limit exactly is treated as
+    exceeding it, as it's not safe to read further to distinguish the two.
+    ``max_content_length`` is also applied to the total size of
+    ``multipart/form-data`` bodies, not only individual parts.
 -   Drop support for Python 3.9 and 3.10. :pr:`3098`
 -   Remove previous deprecated code: :pr:`3099`
 

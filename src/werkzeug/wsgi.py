@@ -460,6 +460,12 @@ class _LimitedStream(io.RawIOBase):
 
     .. versionchanged:: 2.3
         Implements ``io.RawIOBase`` rather than ``io.IOBase``.
+
+    .. versionchanged:: 3.2
+        Reading all remaining data from a stream with a max limit raises
+        :exc:`.RequestEntityTooLarge` if the limit is reached exactly. It is
+        not safe to read further to check if the client sent more data, so
+        reaching the limit is treated as exceeding it.
     """
 
     def __init__(self, stream: t.IO[bytes], limit: int, is_max: bool = False) -> None:
@@ -592,6 +598,12 @@ class _LimitedStream(io.RawIOBase):
                 break
 
             out.extend(data)
+
+        if self._limit_is_max and self.is_exhausted:
+            # The max limit was reached exactly. It's not safe to read further
+            # to check if the client sent more data, so this is treated as
+            # exceeding the max.
+            self.on_exhausted()
 
         return bytes(out)
 

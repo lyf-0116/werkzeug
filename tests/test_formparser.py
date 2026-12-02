@@ -7,6 +7,7 @@ import pytest
 from werkzeug import formparser
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.test import Client
+from werkzeug.test import EnvironBuilder
 from werkzeug.wrappers import Request
 from werkzeug.wrappers import Response
 
@@ -94,6 +95,78 @@ class TestFormParser:
         ) as req:
             req.max_form_parts = 1
             pytest.raises(RequestEntityTooLarge, lambda: req.form["foo"])
+
+    def test_chunked_max_content_length(self):
+        # A chunked request has no Content-Length, the server sets
+        # wsgi.input_terminated to indicate it terminates the stream.
+        builder = EnvironBuilder(
+            method="POST",
+            data=b"a=12345",
+            content_type="application/x-www-form-urlencoded",
+        )
+        env = builder.get_environ()
+        del env["CONTENT_LENGTH"]
+        env["wsgi.input_terminated"] = True
+
+        # Over the limit raises instead of delivering truncated data.
+        req = Request(env)
+        req.max_content_length = 4
+        pytest.raises(RequestEntityTooLarge, lambda: req.form["a"])
+
+        # Reaching the limit exactly can't be distinguished from exceeding it
+        # without an unsafe read, so it raises as well.
+        builder = EnvironBuilder(
+            method="POST",
+            data=b"a=1",
+            content_type="application/x-www-form-urlencoded",
+        )
+        env = builder.get_environ()
+        del env["CONTENT_LENGTH"]
+        env["wsgi.input_terminated"] = True
+        req = Request(env)
+        req.max_content_length = 3
+        pytest.raises(RequestEntityTooLarge, lambda: req.form["a"])
+
+        # Under the limit parses normally.
+        builder = EnvironBuilder(
+            method="POST",
+            data=b"a=1",
+            content_type="application/x-www-form-urlencoded",
+        )
+        env = builder.get_environ()
+        del env["CONTENT_LENGTH"]
+        env["wsgi.input_terminated"] = True
+        req = Request(env)
+        req.max_content_length = 4
+        assert req.form["a"] == "1"
+
+    def test_chunked_max_content_length_get_data(self):
+        builder = EnvironBuilder(method="POST", data=b"123456")
+        env = builder.get_environ()
+        del env["CONTENT_LENGTH"]
+        env["wsgi.input_terminated"] = True
+        req = Request(env)
+        req.max_content_length = 4
+        pytest.raises(RequestEntityTooLarge, req.get_data)
+        # The truncated data must not be cached.
+        assert req._cached_data is None
+
+    def test_multipart_max_content_length(self):
+        # The limit applies to the entire body, not only individual parts.
+        data = (
+            b"--foo\r\nContent-Disposition: form-data; name=a\r\n\r\n"
+            b"1\r\n"
+            b"--foo\r\nContent-Disposition: form-data; name=b\r\n\r\n"
+            b"2\r\n--foo--"
+        )
+        parser = formparser.MultiPartParser(max_content_length=20)
+
+        with pytest.raises(RequestEntityTooLarge):
+            parser.parse(io.BytesIO(data), b"foo", len(data))
+
+        parser = formparser.MultiPartParser(max_content_length=len(data))
+        form, _ = parser.parse(io.BytesIO(data), b"foo", len(data))
+        assert form["a"] == "1"
 
     def test_urlencoded_no_max(self) -> None:
         r = Request.from_values(method="POST", data={"a": 1, "b": 2})

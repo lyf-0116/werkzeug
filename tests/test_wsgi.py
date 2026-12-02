@@ -11,6 +11,7 @@ from werkzeug import Request
 from werkzeug import wsgi
 from werkzeug.exceptions import BadRequest
 from werkzeug.exceptions import ClientDisconnected
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.test import create_environ
 from werkzeug.test import EnvironBuilder
 from werkzeug.test import run_wsgi_app
@@ -130,6 +131,26 @@ def test_limited_stream():
 
     stream = wsgi._LimitedStream(io.BytesIO(b"123\n456\n"), 8)
     assert list(stream) == [b"123\n", b"456\n"]
+
+
+def test_limited_stream_max_readall():
+    # Reading all remaining data and reaching a max limit exactly is treated
+    # as exceeding it. It's not safe to read further to check if the client
+    # sent more data.
+    data = io.BytesIO(b"123456")
+    stream = wsgi._LimitedStream(data, 3, is_max=True)
+    pytest.raises(RequestEntityTooLarge, stream.read)
+
+    # Reading past the limit also raises.
+    data = io.BytesIO(b"123456")
+    stream = wsgi._LimitedStream(data, 3, is_max=True)
+    assert stream.read(1) == b"1"
+    pytest.raises(RequestEntityTooLarge, stream.read)
+
+    # Reading less than the max does not raise.
+    data = io.BytesIO(b"12")
+    stream = wsgi._LimitedStream(data, 3, is_max=True)
+    assert stream.read() == b"12"
 
 
 def test_limited_stream_json_load():

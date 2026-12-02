@@ -80,8 +80,9 @@ def _parse_form_data(
         ``max_form_memory_size``.
     :param max_content_length: If the data is larger than this many bytes, raise
         :exc:`.RequestEntityTooLarge`. This is used by :meth:`parse_from_environ`
-        to set up a limited stream. When using :meth:`parse`, you must get a
-        limited stream with :func:`.get_input_stream`.
+        to set up a limited stream, and is applied to the total size of
+        ``multipart/form-data`` bodies. When using :meth:`parse`, you must get
+        a limited stream with :func:`.get_input_stream`.
     :param max_form_memory_size: If a ``multipart/form-data`` text part is larger
         than this many bytes, raise :exc:`~exceptions.RequestEntityTooLarge`.
         File parts are written to disk after this size. This is an additional
@@ -299,6 +300,7 @@ class _FormDataParser:
             stream_factory=self.stream_factory,
             max_form_memory_size=self.max_form_memory_size,
             max_form_parts=self.max_form_parts,
+            max_content_length=self.max_content_length,
         )
 
         if self.cls is not None:
@@ -341,10 +343,12 @@ class MultiPartParser:
         max_form_memory_size: int | None = None,
         buffer_size: int = 64 * 1024,
         max_form_parts: int | None = None,
+        max_content_length: int | None = None,
         **kwargs: t.Any,
     ) -> None:
         self.max_form_memory_size = max_form_memory_size
         self.max_form_parts = max_form_parts
+        self.max_content_length = max_content_length
 
         if stream_factory is None:
             stream_factory = _make_stream_factory(max_form_memory_size)
@@ -428,8 +432,19 @@ class MultiPartParser:
 
         fields = []
         files = []
+        total_size = 0
 
         for data in _chunk_iter(stream.read, self.buffer_size):
+            if data is not None:
+                total_size += len(data)
+
+                if (
+                    self.max_content_length is not None
+                    and total_size > self.max_content_length
+                ):
+                    # The entire body is limited, not only individual parts.
+                    raise RequestEntityTooLarge()
+
             parser.receive_data(data)
             event = parser.next_event()
             while not isinstance(event, (Epilogue, NeedData)):
